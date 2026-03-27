@@ -1,0 +1,38 @@
+from pathlib import Path
+from sentence_transformers import SentenceTransformer
+
+MODEL_NAME = "all-MiniLM-L6-v2"
+MODEL_DIR = Path("models") / MODEL_NAME
+
+class AllMiniLMService:
+
+    _model = None
+
+    @classmethod
+    def load_model(cls):
+
+        if cls._model is None:
+
+            if MODEL_DIR.exists():
+                print(f"Loading model from {MODEL_DIR}")
+                cls._model = SentenceTransformer(str(MODEL_DIR), device="cpu")
+
+            else:
+                print(f"Downloading model {MODEL_NAME}")
+                cls._model = SentenceTransformer(MODEL_NAME, device="cpu")
+
+                MODEL_DIR.parent.mkdir(parents=True, exist_ok=True)
+                cls._model.save(str(MODEL_DIR))
+
+        return cls._model
+
+    @classmethod
+    def encode(cls, texts):
+
+        model = cls.load_model()
+
+        return model.encode(
+            texts,
+            batch_size=32,
+            normalize_embeddings=True
+        )

@@ -1,0 +1,16 @@
+{
+  "months": {
+    "january": ["jan", "januari", "janury", "januariy"],
+    "february": ["feb", "febuary", "februari"],
+    "march": ["mar", "maret", "marhc"],
+    "april": ["apr", "aprl"],
+    "may": ["mei"],
+    "june": ["jun", "juni"],
+    "july": ["jul", "juli"],
+    "august": ["aug", "agustus"],
+    "september": ["sep", "sept", "septembr"],
+    "october": ["oct", "okt", "oktober"],
+    "november": ["nov", "novembr"],
+    "december": ["dec", "des", "desember"]
+  }
+}

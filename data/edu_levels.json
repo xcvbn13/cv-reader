@@ -1,0 +1,10 @@
+{
+    "highschool": 1,
+    "diploma1": 2,
+    "diploma2": 3,
+    "diploma3": 4,
+    "diploma4": 5,
+    "bachelor": 6,
+    "master": 7,
+    "phd": 8
+}

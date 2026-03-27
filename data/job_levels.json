@@ -1,0 +1,36 @@
+{
+  "priority": [
+    "intern",
+    "junior",
+    "mid",
+    "senior",
+    "lead"
+  ],
+  "aliases": {
+    "intern": [
+      "intern",
+      "internship",
+      "trainee",
+      "apprentice"
+    ],
+    "junior": [
+      "junior",
+      "jr"
+    ],
+    "mid": [
+      "mid",
+      "middle",
+      "associate"
+    ],
+    "senior": [
+      "senior",
+      "sr",
+      "specialist"
+    ],
+    "lead": [
+      "lead",
+      "head",
+      "principal"
+    ]
+  }
+}

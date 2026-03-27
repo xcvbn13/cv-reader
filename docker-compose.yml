@@ -1,0 +1,47 @@
+services:
+  cv-matcher-api:
+    build: .
+    container_name: cv-matcher-api
+    environment:
+      PREWARM_SKILLS_CACHE: 1
+      REDIS_URL: redis://redis:6379/0
+    ports:
+      - "8001:8000"
+    volumes:
+      - .:/app
+      - ./models:/app/models
+      - ./data:/app/data
+    networks:
+      - default
+      - mariadb_10_11_network
+    depends_on:
+      - redis
+    restart: unless-stopped
+    command: uvicorn main:app --host 0.0.0.0 --port 8000 --reload
+
+  cv-matcher-reference-worker:
+    build: .
+    container_name: cv-matcher-reference-worker
+    environment:
+      REDIS_URL: redis://redis:6379/0
+    volumes:
+      - .:/app
+      - ./data:/app/data
+    networks:
+      - default
+      - mariadb_10_11_network
+    depends_on:
+      - redis
+    restart: unless-stopped
+    command: python -m workers.reference_sync_worker
+
+  redis:
+    image: redis:7-alpine
+    container_name: cv-matcher-redis
+    ports:
+      - "6379:6379"
+    restart: unless-stopped
+
+networks:
+  mariadb_10_11_network:
+    external: true
