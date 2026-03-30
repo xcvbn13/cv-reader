@@ -21,11 +21,26 @@ INSTITUTION_MARKERS = {
     "university", "universitas", "institute", "institut", "college",
     "school", "sekolah", "academy", "polytechnic", "politeknik", "faculty"
 }
-MONTH_TOKENS = set(load_months().keys())
+MONTH_VARIANTS = load_months()
+MONTH_TOKENS = set(MONTH_VARIANTS.keys())
 WORK_CONTEXT_MARKERS = _load_work_context_markers()
 MAJOR_TOKEN_PHRASES = None
 INSTITUTION_TOKEN_PHRASES = None
 PRESENT_TOKENS = {"present", "current", "now", "saat ini"}
+MONTH_NUMBER_TO_NAME = {
+    1: "january",
+    2: "february",
+    3: "march",
+    4: "april",
+    5: "may",
+    6: "june",
+    7: "july",
+    8: "august",
+    9: "september",
+    10: "october",
+    11: "november",
+    12: "december",
+}
 
 MONTH_REGEX = "|".join(sorted((re.escape(token) for token in MONTH_TOKENS), key=len, reverse=True))
 DATE_TOKEN_PATTERN = rf"(?:\b(?:{MONTH_REGEX})\b\s+)?\b(?:19\d{{2}}|20\d{{2}})\b"
@@ -232,6 +247,77 @@ def _extract_date_tokens(text):
 
     matches.sort(key=lambda item: item[0])
     return [token for _, token in matches]
+
+
+def _to_experience_date_object(raw_date):
+    normalized = _normalize_text(raw_date)
+    if not normalized:
+        return None
+
+    if normalized in PRESENT_TOKENS:
+        return {
+            "type": "current",
+            "value": "now",
+            "text": "now",
+        }
+
+    year_matches = YEAR_PATTERN.findall(normalized)
+    year = int(year_matches[0]) if year_matches else None
+
+    tokens = _word_tokens(normalized)
+    month_name = None
+    for token in tokens:
+        if token in MONTH_VARIANTS:
+            month_name = MONTH_VARIANTS[token]
+            break
+
+    if month_name and year is not None:
+        return {
+            "type": "month_year",
+            "month": month_name,
+            "year": year,
+            "text": normalized,
+        }
+
+    if year is not None and ("/" in normalized or "-" in normalized):
+        for sep in ("/", "-"):
+            if sep not in normalized:
+                continue
+
+            parts = [part.strip() for part in normalized.split(sep) if part.strip()]
+            if len(parts) != 2:
+                continue
+
+            left, right = parts
+            month_number = None
+
+            if len(left) == 4 and left.isdigit() and right.isdigit():
+                year = int(left)
+                month_number = int(right)
+            elif len(right) == 4 and right.isdigit() and left.isdigit():
+                year = int(right)
+                month_number = int(left)
+
+            if month_number is None:
+                continue
+
+            month_name = MONTH_NUMBER_TO_NAME.get(month_number)
+            if month_name:
+                return {
+                    "type": "month_year",
+                    "month": month_name,
+                    "year": year,
+                    "text": normalized,
+                }
+
+    if year is not None:
+        return {
+            "type": "year",
+            "year": year,
+            "text": normalized,
+        }
+
+    return None
 
 
 def _extract_institution(text):
@@ -454,8 +540,8 @@ def _extract_education_details(level, lines, stop_indices):
         "degree": level.get("degree_display") or level["normalized_label"],
         "major": major,
         "institution": institution,
-        "start_date": start_date,
-        "end_date": end_date,
+        "start_date": _to_experience_date_object(start_date),
+        "end_date": _to_experience_date_object(end_date),
         # "descriptions": descriptions,
     }
 

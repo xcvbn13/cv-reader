@@ -4,6 +4,7 @@ from services.extract_text_cv_service import ExtractTextFromCVService
 from services.certification_service import extract_certifications
 from services.summary_profile_service import extract_summary_profile
 from services.skills_service import extract_skills
+from services.project_service import extract_projects
 from utils.split_line import split_lines
 
 class MatchingService:
@@ -26,6 +27,7 @@ class MatchingService:
         certifications = extract_certifications(cv_text_lined)
 
         skills = extract_skills(cv_text_lined)
+        projects = extract_projects(cv_text_lined)
 
         return {
             "summary_profile": summary_profile,
@@ -33,6 +35,7 @@ class MatchingService:
             "experience": experience,
             "certifications": certifications,
             "skills": skills,
+            "projects": projects,
             # "raw_text": cv_text_lined,
         }
     

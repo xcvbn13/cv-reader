@@ -10,15 +10,14 @@ services:
     ports:
       - "8001:8000"
     volumes:
-      - ./models:/app/models
-      - ./data:/app/data
+      - ./:/app
     networks:
       - default
       - mariadb_10_11_network
     depends_on:
       - redis
     restart: unless-stopped
-    command: uvicorn main:app --host 0.0.0.0 --port 8000
+    command: uvicorn main:app --host 0.0.0.0 --port 8000 --reload --reload-dir /app
 
   cv-matcher-reference-worker:
     build:
@@ -28,7 +27,7 @@ services:
     environment:
       REDIS_URL: redis://redis:6379/0
     volumes:
-      - ./data:/app/data
+      - ./:/app
     networks:
       - default
       - mariadb_10_11_network

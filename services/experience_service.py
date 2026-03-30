@@ -1,5 +1,4 @@
 import re
-import dateparser
 import numpy as np
 from functools import lru_cache
 

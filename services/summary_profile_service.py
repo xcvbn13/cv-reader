@@ -197,3 +197,8 @@ def extract_summary_profile(lines: list[str] | str | None, max_chars: int = 700)
 
     from_top_lines = _extract_from_top_lines(normalized_lines)
     return _merge_lines(from_top_lines, max_chars=max_chars)
+
+
+def prewarm_summary_profile_resources() -> None:
+    _load_section_markers()
+    _load_section_break_markers()

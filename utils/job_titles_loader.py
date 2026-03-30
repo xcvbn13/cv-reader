@@ -1,4 +1,3 @@
-import json
 import pandas as pd
 
 JOB_TITLES = None
