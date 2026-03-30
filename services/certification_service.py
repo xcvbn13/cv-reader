@@ -575,6 +575,7 @@ def _to_public_item(item: dict[str, Any]) -> dict[str, Any]:
     return {
         "nama_sertifikasi": item.get("certification"),
         "penerbit": item.get("issuer"),
+        "nomor_sertifikasi": item.get("credential_id"),
         "tanggal_terbit": item.get("issue_date"),
         "tanggal_berlaku_kadaluarsa": item.get("expiry_date"),
     }

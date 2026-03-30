@@ -534,7 +534,7 @@ def _extract_education_details(level, lines, stop_indices):
         start_date, end_date = _extract_date_range(extended_context)
 
     major = _extract_major(current_line, raw_match=level.get("raw_match")) or _extract_major(primary_context)
-    # descriptions = _extract_descriptions(lines, line_idx, stop_indices)
+    descriptions = _extract_descriptions(lines, line_idx, stop_indices)
 
     return {
         "degree": level.get("degree_display") or level["normalized_label"],
@@ -542,7 +542,7 @@ def _extract_education_details(level, lines, stop_indices):
         "institution": institution,
         "start_date": _to_experience_date_object(start_date),
         "end_date": _to_experience_date_object(end_date),
-        # "descriptions": descriptions,
+        "descriptions": descriptions,
     }
 
 
@@ -695,7 +695,7 @@ def extract_education_level(
             "institution": detail["institution"],
             "start_date": detail["start_date"],
             "end_date": detail["end_date"],
-            # "descriptions": detail["descriptions"],
+            "descriptions": detail["descriptions"],
         })
 
     return enriched_levels if enriched_levels else None
