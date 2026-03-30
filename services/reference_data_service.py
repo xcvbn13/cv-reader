@@ -16,13 +16,14 @@ from database.models import JobTitle
 from database.models import HardSkill
 from database.models import Location
 from database.models import Major
+from database.models import ProjectRole
 from database.models import SoftSkill
 
 
 DATA_DIR = Path("data")
 QUEUE_KEY = f"{REDIS_KEY_PREFIX}:write_queue"
 DLQ_KEY = f"{REDIS_KEY_PREFIX}:write_queue_dlq"
-SUPPORTED_TYPES = {"institutions", "job_titles", "majors", "locations", "companies", "certifications", "hard_skills", "soft_skills"}
+SUPPORTED_TYPES = {"institutions", "job_titles", "majors", "locations", "companies", "certifications", "hard_skills", "soft_skills", "project_roles"}
 TYPE_TO_FILENAME = {
     "certifications": "certifications_list.csv",
     "companies": "list_company.csv",
@@ -31,6 +32,7 @@ TYPE_TO_FILENAME = {
     "majors": "majors_list.csv",
     "locations": "city_list_indonesia.csv",
     "hard_skills": "skills_list.csv",
+    "project_roles": "project_role_keywords.csv",
     "soft_skills": "soft_skills_list.csv",
 }
 TYPE_TO_TABLE_MODEL = {
@@ -41,6 +43,7 @@ TYPE_TO_TABLE_MODEL = {
     "job_titles": JobTitle,
     "majors": Major,
     "locations": Location,
+    "project_roles": ProjectRole,
     "soft_skills": SoftSkill,
 }
 TYPE_TO_CSV_COLUMN = {
@@ -50,6 +53,7 @@ TYPE_TO_CSV_COLUMN = {
     "job_titles": "job_title",
     "majors": "major",
     "hard_skills": "skill",
+    "project_roles": "role",
     "soft_skills": "skill",
 }
 CSV_REFERENCE_CACHE: dict[str, list] = {}
@@ -259,7 +263,7 @@ def _read_values_from_db(reference_type: str) -> list:
 def get_reference_values(reference_type: str) -> dict:
     normalized_type = normalize_reference_type(reference_type)
     if not normalized_type:
-        raise ValueError("Invalid type. Use certifications, companies, institutions, job_titles, majors, locations, hard_skills, or soft_skills")
+        raise ValueError("Invalid type. Use certifications, companies, institutions, job_titles, majors, locations, hard_skills, soft_skills, or project_roles")
 
     if normalized_type in CSV_REFERENCE_CACHE:
         return {
@@ -308,7 +312,7 @@ def enqueue_reference_value(
 ) -> dict:
     normalized_type = normalize_reference_type(reference_type)
     if not normalized_type:
-        raise ValueError("Invalid type. Use certifications, companies, institutions, job_titles, majors, locations, hard_skills, or soft_skills")
+        raise ValueError("Invalid type. Use certifications, companies, institutions, job_titles, majors, locations, hard_skills, soft_skills, or project_roles")
 
     if normalized_type not in TYPE_TO_TABLE_MODEL and normalized_type != "locations":
         raise ValueError(f"{normalized_type} is read-only and cannot be enqueued")

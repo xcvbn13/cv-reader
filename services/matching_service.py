@@ -36,7 +36,7 @@ class MatchingService:
             "certifications": certifications,
             "skills": skills,
             "projects": projects,
-            # "raw_text": cv_text_lined,
+            "raw_text": cv_text_lined,
         }
     
     # @staticmethod

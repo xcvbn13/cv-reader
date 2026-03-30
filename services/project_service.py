@@ -1,7 +1,14 @@
 from functools import lru_cache
 
+import numpy as np
+
+from services.reference_data_service import get_reference_values
 from services.skills_service import extract_skills
+from utils.all_minilm_loader import AllMiniLMService
 from utils.json_loader import load_json
+
+
+_SEMANTIC_EMBEDDINGS_CACHE = None
 
 
 def _normalize_text(text: str) -> str:
@@ -29,6 +36,31 @@ def _contains_phrase(text: str, phrase: str) -> bool:
     return normalized_phrase in normalized_text
 
 
+def _max_similarity(text_embedding, prototype_embeddings) -> float:
+    if prototype_embeddings is None or len(prototype_embeddings) == 0:
+        return 0.0
+    matrix = np.asarray(prototype_embeddings, dtype=np.float32)
+    if matrix.ndim == 1:
+        matrix = matrix.reshape(1, -1)
+    return float(np.max(np.dot(matrix, text_embedding)))
+
+
+def _is_heading_match(text: str, marker: str) -> bool:
+    heading = _normalize_heading(text)
+    marker_norm = _normalize_heading(marker)
+    if not heading or not marker_norm:
+        return False
+
+    if heading == marker_norm:
+        return True
+
+    # Handle noisy headings like "personal projects __________".
+    if heading.startswith(marker_norm + " "):
+        return True
+
+    return False
+
+
 @lru_cache(maxsize=1)
 def _load_section_markers() -> set[str]:
     return {
@@ -49,21 +81,103 @@ def _load_section_break_markers() -> set[str]:
 
 @lru_cache(maxsize=1)
 def _load_role_keywords() -> list[str]:
-    values = [
+    try:
+        payload = get_reference_values("project_roles")
+        values = payload.get("values") or []
+    except Exception:
+        values = []
+
+    normalized_values = [
         _normalize_text(item)
-        for item in load_json("data/project_role_keywords.json")
+        for item in values
         if isinstance(item, str) and item.strip()
     ]
+
     # Match longer role phrases first.
-    return sorted(set(values), key=len, reverse=True)
+    return sorted(set(normalized_values), key=len, reverse=True)
+
+
+@lru_cache(maxsize=1)
+def _load_section_semantic_prototypes() -> dict:
+    payload = load_json("data/project_section_semantic_prototypes.json")
+    if not isinstance(payload, dict):
+        return {"project": [], "break": []}
+
+    project_raw = payload.get("project")
+    break_raw = payload.get("break")
+    project_values = project_raw if isinstance(project_raw, list) else []
+    break_values = break_raw if isinstance(break_raw, list) else []
+    project_terms = [_normalize_heading(item) for item in project_values if isinstance(item, str) and item.strip()]
+    break_terms = [_normalize_heading(item) for item in break_values if isinstance(item, str) and item.strip()]
+    return {
+        "project": sorted(set(project_terms)),
+        "break": sorted(set(break_terms)),
+    }
+
+
+@lru_cache(maxsize=1)
+def _load_action_verbs() -> set[str]:
+    values = load_json("data/project_action_verbs.json")
+    if not isinstance(values, list):
+        return set()
+    return {
+        _normalize_text(item)
+        for item in values
+        if isinstance(item, str) and item.strip()
+    }
+
+
+def _build_semantic_embeddings() -> dict:
+    prototype_payload = _load_section_semantic_prototypes()
+    project_terms = prototype_payload.get("project") or []
+    break_terms = prototype_payload.get("break") or []
+
+    project_embeddings = AllMiniLMService.encode(project_terms) if project_terms else []
+    break_embeddings = AllMiniLMService.encode(break_terms) if break_terms else []
+    return {
+        "project": project_embeddings,
+        "break": break_embeddings,
+    }
+
+
+def _load_semantic_embeddings() -> dict | None:
+    return _SEMANTIC_EMBEDDINGS_CACHE
 
 
 def _looks_like_section_marker(text: str) -> bool:
-    return _normalize_heading(text) in _load_section_markers()
+    if any(_is_heading_match(text, marker) for marker in _load_section_markers()):
+        return True
+
+    normalized = _normalize_heading(text)
+    if not normalized:
+        return False
+
+    semantic_embeddings = _load_semantic_embeddings()
+    if not semantic_embeddings:
+        return False
+
+    text_embedding = AllMiniLMService.encode([normalized])[0]
+    project_score = _max_similarity(text_embedding, semantic_embeddings.get("project"))
+    break_score = _max_similarity(text_embedding, semantic_embeddings.get("break"))
+    return project_score >= 0.46 and (project_score - break_score) >= 0.04
 
 
 def _looks_like_section_break(text: str) -> bool:
-    return _normalize_heading(text) in _load_section_break_markers()
+    if any(_is_heading_match(text, marker) for marker in _load_section_break_markers()):
+        return True
+
+    normalized = _normalize_heading(text)
+    if not normalized:
+        return False
+
+    semantic_embeddings = _load_semantic_embeddings()
+    if not semantic_embeddings:
+        return False
+
+    text_embedding = AllMiniLMService.encode([normalized])[0]
+    project_score = _max_similarity(text_embedding, semantic_embeddings.get("project"))
+    break_score = _max_similarity(text_embedding, semantic_embeddings.get("break"))
+    return break_score >= 0.46 and (break_score - project_score) >= 0.03
 
 
 def _to_lines(lines: list[str] | str | None) -> list[str]:
@@ -123,13 +237,13 @@ def _is_title_line(raw_line: str) -> bool:
         return False
 
     words = cleaned.split()
-    if len(words) < 2:
-        return False
-
     if ":" in cleaned:
         left = cleaned.split(":", 1)[0].strip()
         left_words = left.split()
         return 1 <= len(left_words) <= 8
+
+    if len(words) < 2:
+        return False
 
     if raw_line.strip().startswith(("-", "*", "•")) and len(words) <= 6:
         if "|" in cleaned or "," in cleaned:
@@ -137,6 +251,107 @@ def _is_title_line(raw_line: str) -> bool:
         return True
 
     return False
+
+
+def _title_score(raw_line: str) -> float:
+    cleaned = _strip_bullet(raw_line)
+    lowered = _normalize_text(cleaned)
+    if not lowered:
+        return 0.0
+
+    words = cleaned.split()
+    score = 0.0
+
+    if ":" in cleaned:
+        left = cleaned.split(":", 1)[0].strip()
+        left_words = left.split()
+        if 1 <= len(left_words) <= 8:
+            score += 0.65
+
+    if raw_line.strip().startswith(("-", "*", "•")) and 2 <= len(words) <= 8:
+        score += 0.25
+
+    if "|" in cleaned or "," in cleaned:
+        score -= 0.25
+
+    if lowered.startswith("tools") or lowered.startswith("tool"):
+        score -= 0.50
+    if lowered.startswith("role") or lowered.startswith("peran"):
+        score -= 0.50
+
+    action_verbs = _load_action_verbs()
+    first_word = lowered.split(" ", 1)[0]
+    if first_word in action_verbs:
+        score -= 0.35
+
+    if _is_title_line(raw_line):
+        score += 0.25
+
+    return float(max(0.0, min(score, 1.0)))
+
+
+def _content_score(raw_line: str) -> float:
+    cleaned = _strip_bullet(raw_line)
+    lowered = _normalize_text(cleaned)
+    if not lowered:
+        return 0.0
+
+    score = 0.0
+    if raw_line.strip().startswith(("-", "*", "•")):
+        score += 0.25
+
+    if len(cleaned.split()) >= 5:
+        score += 0.20
+
+    for role in _load_role_keywords():
+        if _contains_phrase(lowered, role):
+            score += 0.35
+            break
+
+    action_verbs = _load_action_verbs()
+    first_word = lowered.split(" ", 1)[0]
+    if first_word in action_verbs:
+        score += 0.25
+
+    return float(max(0.0, min(score, 1.0)))
+
+
+def _label_project_lines(project_section_lines: list[str]) -> list[dict]:
+    if not project_section_lines:
+        return []
+
+    labels = []
+    in_project = False
+
+    for line in project_section_lines:
+        t_score = _title_score(line)
+        c_score = _content_score(line)
+        label = "O"
+
+        if t_score >= 0.55:
+            label = "B"
+            in_project = True
+        elif in_project and c_score >= 0.20:
+            label = "I"
+        elif in_project and t_score >= 0.35 and c_score >= 0.15:
+            label = "I"
+        else:
+            in_project = False
+
+        labels.append({
+            "line": line,
+            "label": label,
+            "title_score": round(t_score, 4),
+            "content_score": round(c_score, 4),
+        })
+
+    if not any(item["label"] == "B" for item in labels):
+        labels[0]["label"] = "B"
+        for idx in range(1, len(labels)):
+            if labels[idx]["label"] == "O":
+                labels[idx]["label"] = "I"
+
+    return labels
 
 
 def _extract_roles(lines: list[str]) -> list[str]:
@@ -196,30 +411,38 @@ def extract_projects(lines: list[str] | str | None) -> list[dict]:
     if not project_section_lines:
         return []
 
+    labeled_lines = _label_project_lines(project_section_lines)
     projects = []
     current = None
 
-    for line in project_section_lines:
-        if _is_title_line(line):
+    for item in labeled_lines:
+        line = item["line"]
+        label = item["label"]
+
+        if label == "B":
             if current:
                 projects.append(current)
 
             current = {
                 "nama_project": _extract_project_name(line),
                 "raw_lines": [line],
+                "confidence": item["title_score"],
             }
             continue
 
-        if current is None:
-            continue
-
-        current["raw_lines"].append(line)
+        if label == "I" and current is not None:
+            current["raw_lines"].append(line)
+            current["confidence"] = max(current["confidence"], item["content_score"])
 
     if current:
         projects.append(current)
 
-    if not projects:
-        return []
+    if not projects and project_section_lines:
+        projects = [{
+            "nama_project": _extract_project_name(project_section_lines[0]),
+            "raw_lines": project_section_lines,
+            "confidence": 0.2,
+        }]
 
     final_items = []
     dedupe_name = set()
@@ -249,6 +472,11 @@ def extract_projects(lines: list[str] | str | None) -> list[dict]:
 
 
 def prewarm_project_resources() -> None:
+    global _SEMANTIC_EMBEDDINGS_CACHE
+
     _load_section_markers()
     _load_section_break_markers()
     _load_role_keywords()
+    _load_action_verbs()
+    _load_section_semantic_prototypes()
+    _SEMANTIC_EMBEDDINGS_CACHE = _build_semantic_embeddings()
