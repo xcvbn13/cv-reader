@@ -1,0 +1,7 @@
+redis==5.2.1
+requests==2.32.5
+pydantic==2.12.5
+SQLAlchemy==2.0.44
+python-dateutil==2.9.0.post0
+pytz==2026.1.post1
+tzlocal==5.3.1
