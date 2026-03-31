@@ -2,6 +2,7 @@ from services.education_service import extract_education_level
 from services.experience_service import extract_experience_context
 from services.extract_text_cv_service import ExtractTextFromCVService
 from services.certification_service import extract_certifications
+from services.contact_links_service import extract_contact_links
 from services.summary_profile_service import extract_summary_profile
 from services.skills_service import extract_skills
 from services.project_service import extract_projects
@@ -15,6 +16,8 @@ class MatchingService:
         cv_text = ExtractTextFromCVService.extract(cv_path)
 
         cv_text_lined = split_lines(cv_text)
+
+        contact_links = extract_contact_links(cv_text)
 
         summary_profile = extract_summary_profile(cv_text_lined)
 
@@ -30,6 +33,8 @@ class MatchingService:
         projects = extract_projects(cv_text_lined)
 
         return {
+            "linkedin_url": contact_links["linkedin_url"],
+            "portfolio_url": contact_links["portfolio_url"],
             "summary_profile": summary_profile,
             "education": cv_edu,
             "experience": experience,
