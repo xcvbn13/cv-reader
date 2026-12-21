@@ -1,3 +1,4 @@
+import re
 from functools import lru_cache
 
 import numpy as np
@@ -50,14 +51,11 @@ def _is_heading_match(text: str, marker: str) -> bool:
     marker_norm = _normalize_heading(marker)
     if not heading or not marker_norm:
         return False
-
     if heading == marker_norm:
         return True
-
-    # Handle noisy headings like "personal projects __________".
     if heading.startswith(marker_norm + " "):
-        return True
-
+        remainder = heading[len(marker_norm) + 1:].strip()
+        return not any(ch.isalnum() for ch in remainder)
     return False
 
 
@@ -144,12 +142,27 @@ def _load_semantic_embeddings() -> dict | None:
     return _SEMANTIC_EMBEDDINGS_CACHE
 
 
+def _semantic_heading_eligible(text: str) -> bool:
+    normalized = _normalize_heading(text)
+    if not normalized:
+        return False
+    if text.strip().startswith(("-", "*", "\u2022")):
+        return False
+    if ":" in normalized:
+        return False
+    if any(ch.isdigit() for ch in normalized):
+        return False
+    if re.search(r"[.,;:&/()]", normalized):
+        return False
+    return 2 <= len(normalized.split()) <= 5
+
+
 def _looks_like_section_marker(text: str) -> bool:
     if any(_is_heading_match(text, marker) for marker in _load_section_markers()):
         return True
 
     normalized = _normalize_heading(text)
-    if not normalized:
+    if not normalized or not _semantic_heading_eligible(text):
         return False
 
     semantic_embeddings = _load_semantic_embeddings()
@@ -167,7 +180,7 @@ def _looks_like_section_break(text: str) -> bool:
         return True
 
     normalized = _normalize_heading(text)
-    if not normalized:
+    if not normalized or not _semantic_heading_eligible(text):
         return False
 
     semantic_embeddings = _load_semantic_embeddings()
@@ -216,11 +229,15 @@ def _extract_project_name(line: str) -> str:
     cleaned = _strip_bullet(line)
 
     if ":" in cleaned:
-        left = cleaned.split(":", 1)[0].strip()
-        if left:
+        left, right = cleaned.split(":", 1)
+        left = left.strip()
+        right = right.strip()
+        if re.fullmatch(r"(?:19|20)\d{2}", left) and right:
+            cleaned = right
+        elif left:
             return left
 
-    return cleaned
+    return re.sub(r"\s+", " ", cleaned).strip(" ,;:-")
 
 
 def _is_title_line(raw_line: str) -> bool:

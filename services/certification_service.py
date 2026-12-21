@@ -420,10 +420,13 @@ def _collect_candidates(lines: list[str]) -> list[dict[str, Any]]:
             if not cleaned or _is_non_concept(cleaned):
                 continue
 
+            if in_cert_section and cleaned in {issuer.lower() for issuer in _load_issuers()}:
+                continue
+
             match = _best_cert_match(cleaned)
             score = _score_candidate(cleaned, in_cert_section, match)
 
-            min_score = 50.0 if in_cert_section else 55.0
+            min_score = 30.0 if in_cert_section else 55.0
             if score < min_score:
                 continue
 

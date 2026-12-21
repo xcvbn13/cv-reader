@@ -1,3 +1,4 @@
+import re
 import unicodedata
 from functools import lru_cache
 
@@ -108,6 +109,12 @@ def _is_summary_candidate(text: str) -> bool:
     if lowered.startswith("-") and "|" in lowered:
         return False
 
+    if ":" in line or lowered.startswith(("-", "*", "\u2022")):
+        return False
+
+    if re.search(r"\b(?:19|20)\d{2}\b", line):
+        return False
+
     if _looks_like_section_marker(line) or _looks_like_section_break(line):
         return False
 
@@ -164,7 +171,7 @@ def _extract_from_top_lines(lines: list[str], max_scan_lines: int = 18) -> list[
         if _is_summary_candidate(normalized_line):
             collected.append(normalized_line)
 
-        if len(collected) >= 3:
+        if len(collected) >= 15:
             break
 
     return collected
@@ -186,7 +193,7 @@ def _merge_lines(lines: list[str], max_chars: int) -> str | None:
     return merged
 
 
-def extract_summary_profile(lines: list[str] | str | None, max_chars: int = 700) -> str | None:
+def extract_summary_profile(lines: list[str] | str | None, max_chars: int = 1500) -> str | None:
     normalized_lines = _to_lines(lines)
     if not normalized_lines:
         return None

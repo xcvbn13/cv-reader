@@ -2,6 +2,14 @@ FROM python:3.11-slim
 
 WORKDIR /app
 
+ENV PYTHONUNBUFFERED=1 \
+    OMP_NUM_THREADS=2 \
+    MKL_NUM_THREADS=2 \
+    OPENBLAS_NUM_THREADS=2 \
+    TOKENIZERS_PARALLELISM=false \
+    HF_HUB_OFFLINE=1 \
+    TORCH_NUM_THREADS=2
+
 # system dependency (pdf processing)
 RUN apt-get update && apt-get install -y \
     poppler-utils \

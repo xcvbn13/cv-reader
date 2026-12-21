@@ -19,6 +19,11 @@ def _get_database_url() -> str:
     if db_url:
         return db_url
 
+    from config import DATABASE_URL
+
+    if DATABASE_URL:
+        return DATABASE_URL
+
     ini_url = config.get_main_option("sqlalchemy.url")
     if ini_url:
         return ini_url

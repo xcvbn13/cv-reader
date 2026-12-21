@@ -19,7 +19,8 @@ def _load_work_context_markers():
 YEAR_PATTERN = re.compile(r"\b(19\d{2}|20\d{2})\b")
 INSTITUTION_MARKERS = {
     "university", "universitas", "institute", "institut", "college",
-    "school", "sekolah", "academy", "polytechnic", "politeknik", "faculty"
+    "school", "sekolah", "academy", "polytechnic", "politeknik", "faculty",
+    "smk", "sma", "smp",
 }
 MONTH_VARIANTS = load_months()
 MONTH_TOKENS = set(MONTH_VARIANTS.keys())
@@ -441,6 +442,15 @@ def _extract_descriptions(lines, anchor_idx, stop_indices, max_scan=4):
         if not line:
             break
 
+        if line.lower().strip(" :").rstrip(":") in {
+            "education", "skills", "areas of expertise", "area of expertise",
+            "certifications", "certification", "technical proficiencies",
+            "technical proficiency", "experience", "work experience",
+            "professional experience", "projects", "project experiences",
+            "summary", "professional summary",
+        }:
+            break
+
         if not re.match(r"^[\-\*\u2022]\s+", line):
             continue
 
@@ -459,12 +469,13 @@ def _extract_education_details(level, lines, stop_indices):
     prev_line_2 = lines[line_idx - 2] if 0 <= line_idx - 2 < len(lines) else ""
     next_line = lines[line_idx + 1] if 0 <= line_idx + 1 < len(lines) else ""
     next_line_2 = lines[line_idx + 2] if 0 <= line_idx + 2 < len(lines) else ""
+    next_line_3 = lines[line_idx + 3] if 0 <= line_idx + 3 < len(lines) else ""
     prev_line = lines[line_idx - 1] if 0 <= line_idx - 1 < len(lines) else ""
 
     primary_context = " | ".join(part for part in [current_line, next_line, next_line_2] if part)
     fallback_context = " | ".join(part for part in [prev_line_2, prev_line, current_line] if part)
     extended_context = " | ".join(
-        part for part in [prev_line_2, prev_line, current_line, next_line, next_line_2] if part
+        part for part in [prev_line_2, prev_line, current_line, next_line, next_line_2, next_line_3] if part
     )
 
     line_candidates = [
@@ -473,6 +484,7 @@ def _extract_education_details(level, lines, stop_indices):
         (0, current_line),
         (1, next_line),
         (2, next_line_2),
+        (3, next_line_3),
     ]
 
     institution_candidates = [
@@ -533,7 +545,11 @@ def _extract_education_details(level, lines, stop_indices):
     if not start_date and not end_date:
         start_date, end_date = _extract_date_range(extended_context)
 
-    major = _extract_major(current_line, raw_match=level.get("raw_match")) or _extract_major(primary_context)
+    major = (
+        _extract_major(current_line, raw_match=level.get("raw_match"))
+        or _extract_major(primary_context)
+        or _extract_major(fallback_context)
+    )
     descriptions = _extract_descriptions(lines, line_idx, stop_indices)
 
     return {
@@ -626,13 +642,20 @@ def extract_education_level(
 
         if line_matches:
             has_synonym_match = True
-            for level in line_matches:
-                grouped_levels.append({
-                    **level,
-                    "line_index": idx,
-                    "line_text": line_text,
-                    "source": "synonym",
-                })
+            best_match = max(
+                line_matches,
+                key=lambda item: (
+                    len(_word_tokens(item["raw_match"])),
+                    len(item["raw_match"]),
+                    item["normalized_level"],
+                ),
+            )
+            grouped_levels.append({
+                **best_match,
+                "line_index": idx,
+                "line_text": line_text,
+                "source": "synonym",
+            })
             continue
 
         if _has_institution_and_year_signal(normalized_line):
@@ -683,8 +706,20 @@ def extract_education_level(
     stop_indices = {item["line_index"] for item in unique_levels if isinstance(item.get("line_index"), int)}
 
     enriched_levels = []
+    last_institution = None
+    last_institution_line = None
     for level in unique_levels:
         detail = _extract_education_details(level, lines, stop_indices)
+        if detail["institution"]:
+            last_institution = detail["institution"]
+            last_institution_line = level.get("line_index")
+        elif (
+            last_institution
+            and isinstance(level.get("line_index"), int)
+            and isinstance(last_institution_line, int)
+            and level["line_index"] - last_institution_line <= 12
+        ):
+            detail["institution"] = last_institution
         enriched_levels.append({
             # "raw_match": level["raw_match"],
             # "normalized_label": level["normalized_label"],

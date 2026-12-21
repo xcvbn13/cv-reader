@@ -10,8 +10,6 @@ from utils.job_context_loader import JobContextLoader
 from utils.edu_context_loader import EduContextLoader
 from utils.json_loader import load_json
 
-from utils.all_minilm_loader import AllMiniLMService
-
 
 YEAR_PATTERN = re.compile(r"\b(19\d{2}|20\d{2})\b")
 
@@ -23,13 +21,15 @@ RANGE_SEPARATORS = re.compile(
 NOW_WORDS = ["now", "present", "current", "sekarang", "saat ini"]
 
 MONTH_VARIANTS = load_months()
+MONTH_NAME_PATTERN = "|".join(
+    sorted((re.escape(token) for token in MONTH_VARIANTS), key=len, reverse=True)
+)
 
 JOB_LEVEL_CONFIG = load_json("data/job_levels.json")
 JOB_LEVEL_PRIORITY = JOB_LEVEL_CONFIG.get("priority", ["intern", "junior", "mid", "senior", "lead"])
 JOB_LEVEL_ALIASES = JOB_LEVEL_CONFIG.get("aliases", {})
 
 EDU_KEYWORDS_ALL = list(load_json("data/edu_synonyms.json").keys())
-EDU_KEYWORDS_EMBEDDING = AllMiniLMService.encode(EDU_KEYWORDS_ALL)
 EDU_KEYWORDS_NORMALIZED = [k.lower().strip() for k in EDU_KEYWORDS_ALL if k and k.strip()]
 
 COMMON_BULLET_VERBS = {
@@ -58,7 +58,21 @@ INSTITUTION_MARKERS = {
 }
 
 EXPERIENCE_SECTION_MARKERS = {
-    "experience", "experiences", "work experience", "employment", "career"
+    "experience", "experiences", "work experience", "work experiences",
+    "professional experience", "professional experiences",
+    "early professional experience", "other experience",
+    "employment", "career", "pengalaman", "pengalaman kerja",
+}
+
+EXPERIENCE_SECTION_BREAK_MARKERS = {
+    "education", "skills", "technical skills", "projects", "project",
+    "project experience", "project experiences", "project/jobs record",
+    "project jobs record", "certifications", "certification",
+    "publications", "publication", "organizations", "organization",
+    "competitions", "awards", "achievements", "languages",
+    "areas of expertise", "technical proficiencies", "summary", "profile",
+    "training & certification", "membership", "pendidikan", "kompetisi",
+    "organisasi", "kemampuan",
 }
 
 EDUCATION_SECTION_MARKERS = {
@@ -357,6 +371,13 @@ def build_date_ranges(dates, tokens):
                 "text": f"{d1['text']} - now"
             })
 
+    if not ranges and len(dates) == 1 and dates[0].get("type") == "year" and len(tokens) <= 4:
+        ranges.append({
+            "start": dates[0],
+            "end": None,
+            "text": dates[0]["text"],
+        })
+
     return ranges
 
 
@@ -377,8 +398,8 @@ def _deduplicate_experience_results(results):
         )
 
         current_score = (
-            len(item.get("start", {}))
-            + len(item.get("end", {}))
+            len(item.get("start") or {})
+            + len(item.get("end") or {})
             + (1 if "debug" in item else 0)
         )
 
@@ -388,8 +409,8 @@ def _deduplicate_experience_results(results):
             continue
 
         prev_score = (
-            len(prev.get("start", {}))
-            + len(prev.get("end", {}))
+            len(prev.get("start") or {})
+            + len(prev.get("end") or {})
             + (1 if "debug" in prev else 0)
         )
 
@@ -418,6 +439,13 @@ def _deduplicate_experience_results(results):
 
 def detect_date_ranges(text):
 
+    if re.search(r"\bmasih\s+(?:terus\s+)?berlanjut\b", text or "", flags=re.IGNORECASE):
+        return [{
+            "start": {"type": "current", "value": "now", "text": "masih terus berlanjut"},
+            "end": None,
+            "text": "masih terus berlanjut",
+        }]
+
     tokens = tokenize(text)
 
     date_objects = detect_date_objects(tokens)
@@ -428,6 +456,9 @@ def detect_date_ranges(text):
 
 
 def normalize_date(date_obj):
+
+    if not date_obj:
+        return None, None
 
     if "value" in date_obj and date_obj["value"] == "now":
 
@@ -796,8 +827,22 @@ def _collect_date_ranges_by_line(lines):
 
     for idx, line in enumerate(lines):
         ranges = detect_date_ranges(line)
-        if ranges:
-            date_ranges.append((idx, ranges))
+        if not ranges:
+            continue
+
+        is_single_year = len(ranges) == 1 and ranges[0].get("end") is None
+        if is_single_year:
+            adjacent_has_range = False
+            for neighbor in (idx - 1, idx + 1):
+                if 0 <= neighbor < len(lines):
+                    neighbor_ranges = detect_date_ranges(lines[neighbor])
+                    if any(r.get("end") is not None for r in neighbor_ranges):
+                        adjacent_has_range = True
+                        break
+            if adjacent_has_range:
+                continue
+
+        date_ranges.append((idx, ranges))
 
     return date_ranges
 
@@ -941,43 +986,56 @@ def extract_experience_context(
 
         working = (text or "").strip()
 
-        # Remove trailing date expression if present.
-        line_ranges = detect_date_ranges(working)
-        if line_ranges:
-            range_text = line_ranges[0].get("text")
-            if range_text and range_text.lower() in working.lower():
-                lower_working = working.lower()
-                cut_idx = lower_working.find(range_text.lower())
-                if cut_idx > 0:
-                    working = working[:cut_idx].strip(" ,-/")
+        working = re.sub(r"\b(?:19|20)\d{2}\b", " ", working)
+        working = re.sub(rf"\b(?:{MONTH_NAME_PATTERN})\b", " ", working, flags=re.IGNORECASE)
+        working = re.sub(r"\bmasih\s+(?:terus\s+)?berlanjut\b", " ", working, flags=re.IGNORECASE)
+        working = re.sub(
+            r"\b(?:to|until|till|sampai|present|now|current|sekarang|saat ini)\b",
+            " ",
+            working,
+            flags=re.IGNORECASE,
+        )
+        working = re.sub(r"\s*[-\u2013\u2014]\s*", " ", working)
 
         if position:
-            pos_lower = position.lower()
-            if working.lower().startswith(pos_lower):
-                working = working[len(position):].strip(" ,-/")
+            working = re.sub(re.escape(position), " ", working, flags=re.IGNORECASE)
 
-        status = _extract_employment_status(working)
-        if status:
-            working = re.sub(rf"\b{re.escape(status)}\b", " ", working, flags=re.IGNORECASE).strip(" ,-/")
+        for alias in EMPLOYMENT_STATUS_ALIASES:
+            working = re.sub(rf"\b{re.escape(alias)}\b", " ", working, flags=re.IGNORECASE)
 
-        working = _strip_trailing_date_fragment(working)
+        working = re.sub(r"\s+", " ", working).strip(" ,-/|")
 
         company_refs = _get_companies_reference()
         if company_refs and working:
-            working_lower = working.lower()
-
-            exact_matches = [ref for ref in company_refs if _has_boundary_phrase(working_lower, ref)]
+            working_compact = re.sub(r"[^a-z0-9]+", " ", working.lower()).strip()
+            exact_matches = [
+                ref for ref in company_refs
+                if _has_boundary_phrase(
+                    working_compact,
+                    re.sub(r"[^a-z0-9]+", " ", ref.lower()).strip(),
+                )
+            ]
             if exact_matches:
                 return max(exact_matches, key=len)
 
             fuzzy_match = process.extractOne(
-                working_lower,
-                company_refs,
+                working_compact,
+                [re.sub(r"[^a-z0-9]+", " ", ref.lower()).strip() for ref in company_refs],
                 scorer=fuzz.ratio,
-                score_cutoff=90,
+                score_cutoff=92,
             )
             if fuzzy_match:
-                return fuzzy_match[0]
+                return company_refs[fuzzy_match[2]]
+
+        parts = [part.strip() for part in working.split(",") if part.strip()]
+        if len(parts) > 1:
+            tail_tokens = set(re.findall(r"[a-z0-9]+", " ".join(parts[1:]).lower()))
+            location_tokens = _get_location_hint_tokens() | {"indonesia"}
+            if tail_tokens & location_tokens:
+                working = parts[0]
+
+        if not working:
+            return None
 
         # Prefer token spans after common company markers.
         tokens = [t[0] for t in _extract_word_tokens_with_positions(working)]
@@ -996,6 +1054,82 @@ def extract_experience_context(
             return parts[0]
 
         return working or None
+
+    def _find_company(lines, date_idx, title_idx, position, block_start, next_boundary, job_title_indexes):
+        location_tokens = _get_location_hint_tokens() | {"indonesia"}
+        location_only_tokens = _get_location_hint_tokens()
+        company_refs = {
+            re.sub(r"[^a-z0-9]+", " ", ref.lower()).strip()
+            for ref in _get_companies_reference()
+        }
+        candidates = []
+        for idx in range(
+            max(block_start if block_start is not None else 0, min(date_idx, title_idx) - 2),
+            min(next_boundary if next_boundary is not None else len(lines), max(date_idx, title_idx) + 3),
+        ):
+            if idx < 0 or idx >= len(lines):
+                continue
+            line = (lines[idx] or "").strip()
+            if not line or re.match(r"^[\-\*\u2022]\s+", line):
+                continue
+
+            company = _extract_company(line, position)
+            if not company or company == position:
+                continue
+
+            company_tokens = set(re.findall(r"[a-z0-9]+", company.lower()))
+            if not company_tokens or company_tokens <= location_tokens:
+                continue
+
+            compact_company = re.sub(r"[^a-z0-9]+", " ", company.lower()).strip()
+            has_marker = any(token in COMPANY_MARKERS for token in company_tokens)
+            has_reference = any(ref and _has_boundary_phrase(compact_company, ref) for ref in company_refs)
+            if idx == title_idx and not has_marker and not has_reference:
+                continue
+
+            score = 0.0
+            if has_marker:
+                score += 50.0
+            if has_reference:
+                score += 60.0
+            if idx in (date_idx, title_idx):
+                score += 25.0
+            elif idx == title_idx - 1:
+                score += 20.0
+            elif idx == date_idx - 1:
+                score += 10.0
+            elif idx in (date_idx + 1, title_idx + 1):
+                score += 15.0
+            candidates.append((score, abs(idx - date_idx), idx, company))
+
+        if not candidates:
+            return None
+
+        candidates.sort(key=lambda item: (-item[0], item[1], item[2]))
+        _, _, idx, company = candidates[0]
+
+        next_idx = idx + 1
+        if (
+            next_idx < len(lines)
+            and company not in _get_companies_reference()
+            and next_idx not in job_title_indexes
+            and next_idx != title_idx
+            and (next_boundary is None or next_idx < next_boundary)
+        ):
+            next_line = (lines[next_idx] or "").strip()
+            if (
+                next_line
+                and not re.match(r"^[\-\*\u2022]\s+", next_line)
+                and not detect_date_ranges(next_line)
+                and "@" not in next_line
+                and "http" not in next_line
+                and len(next_line.split()) <= 4
+            ):
+                next_tokens = set(re.findall(r"[a-z0-9]+", next_line.lower()))
+                if not (next_tokens and next_tokens <= location_only_tokens):
+                    company = f"{company} {next_line}".strip(" ,-/")
+
+        return company
 
     def _extract_location(lines, start_idx, end_idx):
         location_hint_tokens = _get_location_hint_tokens()
@@ -1046,27 +1180,69 @@ def extract_experience_context(
 
         return best_match
 
-    def _extract_role_descriptions(lines, date_idx, next_date_idx):
+    def _extract_role_descriptions(lines, date_idx, next_date_idx, job_title_indexes):
         roles = []
-        location_hint_tokens = _get_location_hint_tokens()
+        location_hint_tokens = _get_location_hint_tokens() | {"indonesia"}
         start = date_idx + 1
         end = next_date_idx if next_date_idx is not None else len(lines)
+        current = None
+        section_markers = {
+            "experience", "work experience", "professional experience",
+            "education", "skills", "technical skills", "projects",
+            "project experiences", "project/jobs record", "project jobs record",
+            "certifications", "certification", "areas of expertise",
+            "technical proficiencies", "publication", "summary", "profile",
+        }
 
-        for idx in range(start, min(end, date_idx + 7)):
+        for idx in range(start, end):
             line = (lines[idx] or "").strip()
             if not line:
                 continue
-            if detect_date_ranges(line):
-                continue
-            if any(marker in line.lower() for marker in EXPERIENCE_SECTION_MARKERS | EDUCATION_SECTION_MARKERS):
+
+            is_bullet = bool(re.match(r"^[\-\*\u2022]\s*", line))
+            cleaned = re.sub(r"^(?:[\-\*\u2022]|cid:\d+)\s*", "", line, flags=re.IGNORECASE).strip()
+            lowered = cleaned.lower()
+            cleaned_tokens = [t[0] for t in _extract_word_tokens_with_positions(cleaned)]
+            token_set = set(cleaned_tokens)
+
+            if is_bullet:
+                if current:
+                    roles.append(current)
+                current = cleaned
                 continue
 
-            cleaned = re.sub(r"^(?:[\-\*\u2022]|cid:\d+)\s*", "", line, flags=re.IGNORECASE).strip()
-            cleaned_tokens = [t[0] for t in _extract_word_tokens_with_positions(cleaned)]
-            if "," in cleaned and set(cleaned_tokens) & location_hint_tokens:
-                continue
-            if cleaned and cleaned not in roles:
-                roles.append(cleaned)
+            if lowered.rstrip(":").strip() in section_markers:
+                break
+            if "@" in line or "http" in lowered:
+                break
+            if idx in job_title_indexes:
+                break
+            if cleaned_tokens and cleaned_tokens[0] in COMPANY_MARKERS:
+                break
+            if detect_date_ranges(line):
+                if current is None:
+                    continue
+                break
+            if "@" in line or "http" in lowered:
+                break
+            if sum(ch.isdigit() for ch in line) >= 8:
+                if current is None:
+                    continue
+                break
+            if "," in cleaned and token_set & location_hint_tokens:
+                if current is None:
+                    continue
+                break
+            if token_set and token_set <= location_hint_tokens:
+                if current is None:
+                    continue
+                break
+
+            if current is not None:
+                current = f"{current} {cleaned}".strip()
+
+        if current:
+            roles.append(current)
 
         return roles or None
 
@@ -1078,12 +1254,98 @@ def extract_experience_context(
         return []
 
     job_candidates = detect_job_titles_in_text(lines, threshold=76)
+    date_line_indexes = [idx for idx, _ in date_ranges_by_line]
+
+    allowed_experience_lines = None
+    in_experience_section = False
+    found_experience_section = False
+    for idx, line in enumerate(lines):
+        heading = (line or "").strip().lower().strip(" :|-")
+        if heading in EXPERIENCE_SECTION_MARKERS:
+            in_experience_section = True
+            found_experience_section = True
+            continue
+        if heading in EXPERIENCE_SECTION_BREAK_MARKERS:
+            in_experience_section = False
+            continue
+        if in_experience_section:
+            if allowed_experience_lines is None:
+                allowed_experience_lines = set()
+            allowed_experience_lines.add(idx)
+    if not found_experience_section:
+        allowed_experience_lines = None
+
+    date_line_index_set = set(date_line_indexes)
+    existing_candidate_lines = {candidate["line_index"] for candidate in job_candidates}
+    for date_idx in date_line_indexes:
+        prev_idx = date_idx - 1
+        if prev_idx < 0 or prev_idx in existing_candidate_lines:
+            continue
+        line = (lines[prev_idx] or "").strip()
+        if not line or re.match(r"^[\-\*\u2022]\s+", line):
+            continue
+        if len(line.split()) > 7:
+            continue
+        if detect_date_ranges(line):
+            leftover = re.sub(
+                rf"\b(?:{MONTH_NAME_PATTERN})\b|\b(?:19|20)\d{{2}}\b|\b(?:to|until|sampai|present|now|current)\b|[|,\-–—]",
+                " ",
+                line,
+                flags=re.IGNORECASE,
+            )
+            if len(leftover.split()) < 2:
+                continue
+        if _company_marker_score(line) > 0 or _is_noise_artifact_line(line):
+            continue
+        job_candidates.append({
+            "title": line,
+            "score": 80.0,
+            "raw_score": 80.0,
+            "match_type": "fallback_previous_line",
+            "line_index": prev_idx,
+            "char_start": 0,
+            "char_end": len(line),
+            "matched_text": line,
+            "matched_word_count": len(line.split()),
+        })
+        existing_candidate_lines.add(prev_idx)
+
+    for date_idx in date_line_indexes:
+        if date_idx in existing_candidate_lines:
+            continue
+        line = (lines[date_idx] or "").strip()
+        if not line or re.match(r"^[\-\*\u2022]\s+", line):
+            continue
+        leftover = re.sub(
+            rf"\b(?:{MONTH_NAME_PATTERN})\b|\b(?:19|20)\d{{2}}\b|\b(?:to|until|sampai|present|now|current)\b|[|,\-–—]",
+            " ",
+            line,
+            flags=re.IGNORECASE,
+        )
+        leftover = " ".join(leftover.split())
+        if not (2 <= len(leftover.split()) <= 7):
+            continue
+        if _company_marker_score(line) > 0 or _is_noise_artifact_line(line):
+            continue
+        job_candidates.append({
+            "title": line,
+            "score": 40.0,
+            "raw_score": 40.0,
+            "match_type": "fallback_date_line",
+            "line_index": date_idx,
+            "char_start": 0,
+            "char_end": len(line),
+            "matched_text": line,
+            "matched_word_count": len(line.split()),
+        })
+        existing_candidate_lines.add(date_idx)
+
     if not job_candidates:
         return []
 
-    date_line_indexes = [idx for idx, _ in date_ranges_by_line]
-
     for i, (date_line_idx, ranges) in enumerate(date_ranges_by_line):
+        if allowed_experience_lines is not None and date_line_idx not in allowed_experience_lines:
+            continue
 
         prev_date_line_idx = None
         next_date_line_idx = None
@@ -1190,8 +1452,12 @@ def extract_experience_context(
             or date_line_education_marker_score >= 8
         )
 
+        in_explicit_experience_section = (
+            allowed_experience_lines is not None and date_line_idx in allowed_experience_lines
+        )
         if (
-            (
+            not in_explicit_experience_section
+            and (
                 (date_line_education and not date_line_job_context)
                 or strong_education_signal
             )
@@ -1239,11 +1505,25 @@ def extract_experience_context(
             r["job_title_level"] = level_info["level"] if level_info else None
 
             next_boundary = next_date_line_idx if next_date_line_idx is not None else None
+            job_title_indexes = {item["line_index"] for item in job_candidates}
             r["position"] = candidate["title"]
-            r["company"] = _extract_company(r["line_text"], r["position"])
+            r["company"] = _find_company(
+                lines,
+                date_line_idx,
+                idx,
+                r["position"],
+                block_start_idx,
+                next_boundary,
+                job_title_indexes,
+            )
             r["employment_status"] = _extract_employment_status(r["line_text"])
             r["location"] = _extract_location(lines, date_line_idx, idx)
-            r["role_descriptions"] = _extract_role_descriptions(lines, date_line_idx, next_boundary)
+            r["role_descriptions"] = _extract_role_descriptions(
+                lines,
+                date_line_idx,
+                next_boundary,
+                job_title_indexes,
+            )
 
             results.append(r)
 

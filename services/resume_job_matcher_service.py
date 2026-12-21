@@ -1,4 +1,6 @@
+import os
 from pathlib import Path
+import torch
 from sentence_transformers import SentenceTransformer
 
 MODEL_NAME = "anass1209/resume-job-matcher-all-MiniLM-L6-v2"
@@ -13,6 +15,8 @@ class ResumeJobMatcherService:
     def load_model(cls):
 
         if cls._model is None:
+
+            torch.set_num_threads(int(os.getenv("TORCH_NUM_THREADS", os.getenv("OMP_NUM_THREADS", "2"))))
 
             if MODEL_DIR.exists():
                 print(f"Loading model from {MODEL_DIR}")

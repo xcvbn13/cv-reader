@@ -2,22 +2,57 @@ import re
 import unicodedata
 
 
+_EMAIL_INCOMPLETE_RE = re.compile(r"[\w.+-]+@[\w-]+$")
+_URL_INCOMPLETE_RE = re.compile(r"(?i)(?:https?://|www\.|linkedin\.com/|github\.com/)\S+$")
+
+
+def _join_wrapped_links(lines: list[str]) -> list[str]:
+    joined = []
+
+    for line in lines:
+        stripped = line.strip()
+        if joined and stripped:
+            previous = joined[-1].rstrip()
+            previous_tail = previous.rsplit(None, 1)[-1] if previous else ""
+            is_email = bool(_EMAIL_INCOMPLETE_RE.search(previous_tail))
+            is_url = bool(_URL_INCOMPLETE_RE.search(previous_tail))
+            next_looks_like_continuation = bool(
+                re.fullmatch(r"[a-z0-9._/-]+", stripped, flags=re.IGNORECASE)
+            )
+
+            if (
+                is_email
+                and "." not in previous_tail.split("@", 1)[1]
+                and re.fullmatch(r"[a-z0-9.-]+", stripped, flags=re.IGNORECASE)
+            ):
+                joined[-1] = previous + stripped
+                continue
+
+            if (
+                is_url
+                and not previous_tail.endswith("/")
+                and next_looks_like_continuation
+                and re.search(r"[0-9._/-]", stripped)
+            ):
+                joined[-1] = previous + stripped
+                continue
+
+        joined.append(line)
+
+    return joined
+
+
 def normalize_text(text: str) -> str:
 
     # Unicode normalization
     text = unicodedata.normalize("NFKC", text)
+    text = text.replace("\u00a0", " ")
 
     # Normalize bullet symbols
     bullet_patterns = ["", "", "•", "▪", "◦", "●", "○", "■", "□"]
 
     for b in bullet_patterns:
         text = text.replace(b, "-")
-
-    # Fix digit spacing
-    text = re.sub(r"(\d)\s+(\d)", r"\1\2", text)
-
-    # Fix broken month words
-    text = re.sub(r"\b([a-zA-Z])\s+([a-zA-Z]{2,})\b", r"\1\2", text)
 
     # Section header formatting
     text = re.sub(
@@ -43,6 +78,7 @@ def normalize_text(text: str) -> str:
 
     # Trim whitespace
     lines = [line.strip() for line in text.split("\n")]
+    lines = _join_wrapped_links(lines)
 
     text = "\n".join(lines).lower()
 

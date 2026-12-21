@@ -2,3 +2,6 @@ __pycache__/
 **/__pycache__/
 env-lib/
 .vscode/settings.json
+.env
+
+benchmark/

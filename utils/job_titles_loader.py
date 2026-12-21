@@ -1,4 +1,4 @@
-import pandas as pd
+import csv
 
 JOB_TITLES = None
 
@@ -9,7 +9,12 @@ def load_job_titles(path="data/job_titles.csv"):
     if JOB_TITLES:
         return JOB_TITLES
 
-    job_df = pd.read_csv(path)
-    JOB_TITLES = job_df["job_title"].str.lower().tolist()
+    with open(path, "r", newline="", encoding="utf-8") as f:
+        reader = csv.DictReader(f)
+        JOB_TITLES = [
+            (row.get("job_title") or "").strip().lower()
+            for row in reader
+            if (row.get("job_title") or "").strip()
+        ]
 
     return JOB_TITLES
